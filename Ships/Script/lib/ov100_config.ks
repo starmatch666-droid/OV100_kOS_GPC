@@ -1,6 +1,6 @@
 // SI units, degrees. One shared configuration per program context.
 GLOBAL ovRadius IS 1600000.
-GLOBAL ovTop IS 85000.
+GLOBAL ovTop IS 80000.
 GLOBAL ovField IS 318.
 // Named by direction of travel, not the geographical end.
 GLOBAL ovEast IS LATLNG(0.01779, -91.84733).

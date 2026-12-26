@@ -367,7 +367,7 @@ def validate(files, builtins):
           "if pitchsat { set bankcap to min(25, bankcap)." in text, "SAT overrides")
     check(text.count("ovrestoreauthority(hw[") == 2, "restore on both exits")
     conf = files["lib/ov100_config.ks"]
-    for item in ("ovRadius IS 1600000.", "ovTop IS 85000.", "ovField IS 318.",
+    for item in ("ovRadius IS 1600000.", "ovTop IS 80000.", "ovField IS 318.",
                  "ovEast IS LATLNG(0.01779, -91.84733).",
                  "ovWest IS LATLNG(0.01779, -91.75900).",
                  "ovBankMax IS 88.", "ovBankInvMax IS 108.", "ovDxTau IS 2.5."):
