@@ -32,7 +32,7 @@ GLOBAL FUNCTION ovHud {
     IF pitchSat { SET guardText TO "PITCH SAT - HOLD AOA". }
     IF NOT authOK { SET guardText TO guardText + "  CHECK AUTH". }
     ovRow(14, guardText).
-    ovRow(15, "[1]09 [2]27 [B]SB [Q]QUIT").
+    ovRow(15, "CTRL+C TO ABORT | NO HOTKEYS").
     ovRow(16, "AA / MJ SMART A.S.S. OFF     1x").
     LOCAL rateText IS "DXD --".
     IF pred { SET rateText TO "DXD " + ROUND(dxDot) + " m/s". }

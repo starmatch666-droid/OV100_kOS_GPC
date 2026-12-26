@@ -35,8 +35,6 @@ LOCAL FUNCTION ovFly {
     LOCAL bayState IS ovBay(hw[1]).
     LOCAL chuteState IS "READY".
     IF hw[2]:LENGTH <> 1 { SET chuteState TO "CHECK". }
-    LOCAL sbModes IS LIST("AUTO","OPEN","SHUT").
-    LOCAL sbIndex IS 0.
     LOCAL sbAuto IS FALSE.
     LOCAL sbState IS "INIT".
     LOCAL sbLast IS FALSE.
@@ -109,18 +107,6 @@ LOCAL FUNCTION ovFly {
             SET quitNow TO TRUE.
             BREAK.
         }
-        UNTIL NOT TERMINAL:INPUT:HASCHAR {
-            LOCAL keyHit IS TERMINAL:INPUT:GETCHAR:TOUPPER.
-            IF keyHit = "Q" { SET quitNow TO TRUE. BREAK. }
-            IF keyHit = "B" { SET sbIndex TO MOD(sbIndex + 1, 3). }
-            IF (keyHit = "1" OR keyHit = "2") AND NOT rollout AND contactAt < 0 {
-                SET autoPick TO FALSE.
-                LOCAL newRW IS "09".
-                IF keyHit = "2" { SET newRW TO "27". }
-                IF newRW <> rw { SET rw TO newRW. SET changeRW TO TRUE. }
-            }
-        }
-        IF quitNow { BREAK. }
 
         LOCAL ha IS SHIP:ALTITUDE.
         LOCAL ag IS ALT:RADAR.
@@ -425,10 +411,8 @@ LOCAL FUNCTION ovFly {
         }
         IF sp < 95 AND NOT rollout { SET sbAuto TO FALSE. }
         LOCAL sbWant IS sbAuto.
-        IF sbIndex = 1 { SET sbWant TO TRUE. }
-        IF sbIndex = 2 { SET sbWant TO FALSE. }
         IF (sbLast <> sbWant OR sbState = "INIT" OR (sbState = "CHECK" AND nowUT-sbTime > 5)) AND
-            (nowUT - sbTime > 2 OR sbIndex <> 0 OR rollout OR sp < 95 OR inFlare) {
+            (nowUT - sbTime > 2 OR rollout OR sp < 95 OR inFlare) {
             SET sbTime TO nowUT.
             SET sbLast TO sbWant.
             SET sbState TO "SHUT".
@@ -457,11 +441,10 @@ LOCAL FUNCTION ovFly {
             SET hudClock TO nowUT.
             IF sbState = "CHECK" { SET alert TO "CHECK BOTH RUDDER PANELS". }
             IF sp < 95 AND NOT rollout { SET alert TO "LOW SPEED - CHECK PITCH". }
-            IF sbIndex = 1 AND sp < 95 AND NOT rollout { SET alert TO "LOW SPEED - SB FORCED OPEN". }
             IF bayState <> "CLOSED" AND NOT taem { SET alert TO "CHECK PAYLOAD BAY BEFORE ENTRY". }
             IF bayState = "OPEN" AND NOT taem { SET alert TO "WARNING - PAYLOAD BAY OPEN". }
             ovHud(phaseName,rw,modeName,ha,ag,ma,sp,vsFilt,dyn,aa,ovBank(SHIP:FACING),
-                hd,course,dist,xt,gsErr,pred,dx,dy,sbModes[sbIndex],sbState,
+                hd,course,dist,xt,gsErr,pred,dx,dy,"AUTO",sbState,
                 chuteState,bayState,alert,alphaCmd,bankCmd,pitchCmd,blend,
                 dxDot,pitchSat,trWarning,authOK).
         }
