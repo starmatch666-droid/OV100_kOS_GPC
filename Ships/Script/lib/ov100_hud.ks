@@ -1,4 +1,4 @@
-// Row 19 and column 39 are intentionally unused (avoid auto-scroll).
+// Exactly 39 columns on rows 0..17. Leave both bottom rows unused.
 GLOBAL FUNCTION ovRow {
     PARAMETER rowNum, s.
     PRINT s:PADRIGHT(39):SUBSTRING(0,39) AT(0,rowNum).
@@ -7,7 +7,8 @@ GLOBAL FUNCTION ovRow {
 GLOBAL FUNCTION ovHud {
     PARAMETER phaseName, rw, modeName, ha, ag, ma, sp, vv, dyn,
         aa, rollNow, hd, course, dist, xt, gsErr, pred, dx, dy,
-        sbMode, sbState, chuteState, bayState, alert, cmdA, cmdB, cmdP, blend.
+        sbMode, sbState, chuteState, bayState, alert, cmdA, cmdB, cmdP, blend,
+        dxDot, pitchSat, trWarning, authOK.
     ovRow(0, "OV-100  | " + phaseName + "  KSC " + rw + " " + modeName).
     ovRow(1, "ALT " + ROUND(ha) + "   AGL " + ROUND(ag,1) + " m").
     ovRow(2, "MACH~ " + ROUND(ma,2) + "   SPD " + ROUND(sp,1) + " m/s").
@@ -27,9 +28,16 @@ GLOBAL FUNCTION ovHud {
     ovRow(11, "CHUTE " + chuteState + "   RCS " + RCS).
     ovRow(12, "BAY " + bayState + "   BRAKES " + BRAKES).
     ovRow(13, alert).
-    ovRow(14, "---------------------------------------").
+    LOCAL guardText IS "".
+    IF pitchSat { SET guardText TO "PITCH SAT - HOLD AOA". }
+    IF NOT authOK { SET guardText TO guardText + "  CHECK AUTH". }
+    ovRow(14, guardText).
     ovRow(15, "[1]09 [2]27 [B]SB [Q]QUIT").
     ovRow(16, "AA / MJ SMART A.S.S. OFF     1x").
+    LOCAL rateText IS "DXD --".
+    IF pred { SET rateText TO "DXD " + ROUND(dxDot) + " m/s". }
+    IF trWarning { SET rateText TO rateText + "  SET TRAJ PROGRADE". }
+    ovRow(17, rateText).
 }
 
 GLOBAL FUNCTION ovReport {

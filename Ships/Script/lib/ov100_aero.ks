@@ -54,6 +54,8 @@ GLOBAL FUNCTION ovHardware {
     LOCAL bays IS LIST().
     LOCAL chutes IS LIST().
     LOCAL backup IS LIST().
+    LOCAL elevons IS LIST().
+    LOCAL flaps IS LIST().
     FOR pt IN SHIP:PARTS {
         LOCAL pn IS pt:NAME:REPLACE("_", ".").
         IF pn = "benjee10.shuttle.rudder" {
@@ -62,6 +64,17 @@ GLOBAL FUNCTION ovHardware {
             FOR mn IN pt:MODULES {
                 IF mn = "SyncModuleControlSurface" OR mn = "ModuleControlSurface" {
                     fins:ADD(pt:GETMODULEBYINDEX(idx)).
+                }
+                SET idx TO idx + 1.
+            }
+        }
+        IF pn = "benjee10.shuttle.elevon1" OR pn = "benjee10.shuttle.elevon2"
+            OR pn = "benjee10.shuttle.bodyFlap" {
+            LOCAL idx IS 0.
+            FOR mn IN pt:MODULES {
+                IF mn = "SyncModuleControlSurface" OR mn = "ModuleControlSurface" {
+                    IF pn = "benjee10.shuttle.bodyFlap" { flaps:ADD(pt:GETMODULEBYINDEX(idx)). }
+                    ELSE { elevons:ADD(pt:GETMODULEBYINDEX(idx)). }
                 }
                 SET idx TO idx + 1.
             }
@@ -77,7 +90,69 @@ GLOBAL FUNCTION ovHardware {
     }
     // Never fire an ambiguous group of payload recovery systems.
     IF chutes:LENGTH = 0 AND backup:LENGTH = 1 { SET chutes TO backup. }
-    RETURN LIST(fins, bays, chutes).
+    RETURN LIST(fins, bays, chutes, elevons, flaps).
+}
+
+// #autoLOC_6001336. Only return a visible, writable flight PAW field.
+GLOBAL FUNCTION ovAuthorityLabel {
+    PARAMETER panel.
+    LOCAL cn IS CHAR(20559)+CHAR(36716)+CHAR(31243)+CHAR(24230)+CHAR(38480)+CHAR(21046).
+    FOR label IN LIST("Authority Limiter", cn) {
+        IF panel:HASFIELD(label) {
+            FOR desc IN panel:ALLFIELDS {
+                IF desc:TOLOWER:STARTSWITH("(settable) " + label:TOLOWER + ",") {
+                    RETURN label.
+                }
+            }
+        }
+    }
+    RETURN "".
+}
+
+// Preserve individual trim settings, including asymmetric pilot setups.
+// An incomplete snapshot inhibits the entire group to avoid one-sided trim.
+GLOBAL FUNCTION ovGetAuthority {
+    PARAMETER surfaces.
+    LOCAL saved IS LIST().
+    FOR panel IN surfaces {
+        LOCAL label IS ovAuthorityLabel(panel).
+        IF label = "" { RETURN LIST(). }
+        saved:ADD(panel:GETFIELD(label)).
+    }
+    RETURN saved.
+}
+
+GLOBAL FUNCTION ovSetAuthority {
+    PARAMETER surfaces, pct.
+    IF surfaces:LENGTH = 0 OR pct < -100 OR pct > 100 { RETURN FALSE. }
+    LOCAL labels IS LIST().
+    FOR panel IN surfaces {
+        LOCAL label IS ovAuthorityLabel(panel).
+        IF label = "" { RETURN FALSE. }
+        labels:ADD(label).
+    }
+    LOCAL idx IS 0.
+    LOCAL ok IS TRUE.
+    FOR panel IN surfaces {
+        LOCAL label IS labels[idx].
+        IF ABS(panel:GETFIELD(label) - pct) > 0.001 {
+            panel:SETFIELD(label, pct).
+            IF ABS(panel:GETFIELD(label) - pct) > 0.001 { SET ok TO FALSE. }
+        }
+        SET idx TO idx + 1.
+    }
+    RETURN ok.
+}
+
+GLOBAL FUNCTION ovRestoreAuthority {
+    PARAMETER surfaces, saved.
+    LOCAL ok IS TRUE.
+    LOCAL idx IS 0.
+    FOR pct IN saved {
+        IF NOT ovSetAuthority(LIST(surfaces[idx]), pct) { SET ok TO FALSE. }
+        SET idx TO idx + 1.
+    }
+    RETURN ok.
 }
 
 // GUI labels are localized. CHAR keeps all source and terminal text ASCII.

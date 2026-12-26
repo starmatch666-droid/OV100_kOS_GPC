@@ -25,6 +25,13 @@ LOCAL FUNCTION ovFly {
         RETURN.
     }
     LOCAL hw IS ovHardware().
+    LOCAL savedElev IS ovGetAuthority(hw[3]).
+    LOCAL savedFlap IS ovGetAuthority(hw[4]).
+    LOCAL authMode IS "".
+    LOCAL authOK IS TRUE.
+    LOCAL pitchSat IS FALSE.
+    LOCAL lagSince IS -1.
+    LOCAL clearSince IS -1.
     LOCAL bayState IS ovBay(hw[1]).
     LOCAL chuteState IS "READY".
     IF hw[2]:LENGTH <> 1 { SET chuteState TO "CHECK". }
@@ -47,6 +54,10 @@ LOCAL FUNCTION ovFly {
     LOCAL pred IS FALSE.
     LOCAL dx IS 0.
     LOCAL dy IS 0.
+    LOCAL dxDot IS 0.
+    LOCAL lastRawX IS 0.
+    LOCAL trChecked IS FALSE.
+    LOCAL trWarning IS FALSE.
     LOCAL trClock IS -100.
     LOCAL bankSense IS 1.
     LOCAL lastFlip IS -100.
@@ -150,6 +161,7 @@ LOCAL FUNCTION ovFly {
             SET trClock TO -100.
             SET changeRW TO FALSE.
         }
+        IF NOT pred { SET dxDot TO 0. }
         LOCAL pos IS ovFrame(threshold, az, here).
         LOCAL station IS pos[0].
         LOCAL xt IS pos[1].
@@ -184,10 +196,46 @@ LOCAL FUNCTION ovFly {
             SET bayState TO ovBay(hw[1]).
             SET bayClock TO nowUT.
         }
-        IF ha >= ovTop OR (ha > 42000 AND (dyn < 0.008 OR (dyn < 0.015 AND mgr:ANGLEERROR > 16))) {
+        // Compare actual AoA with the previous slewed command, never the
+        // full schedule step. Both timers require continuous evidence.
+        LOCAL aoaLag IS alphaCmd - aa.
+        IF NOT pitchSat {
+            IF sp > 1400 AND ha < ovTop AND dyn > 0.005 AND aoaLag > 6 {
+                IF lagSince < 0 { SET lagSince TO nowUT. }
+                IF nowUT - lagSince > 0.6 { SET pitchSat TO TRUE. }
+            } ELSE { SET lagSince TO -1. }
+        } ELSE {
+            IF aoaLag < 3 {
+                IF clearSince < 0 { SET clearSince TO nowUT. }
+            } ELSE { SET clearSince TO -1. }
+            IF sp < 1200 OR (clearSince >= 0 AND nowUT - clearSince > 1) {
+                SET pitchSat TO FALSE.
+                SET lagSince TO -1.
+                SET clearSince TO -1.
+            }
+        }
+        IF pitchSat OR ha >= ovTop OR (ha > 42000 AND (dyn < 0.008 OR (dyn < 0.015 AND mgr:ANGLEERROR > 16))) {
             IF NOT RCS { RCS ON. }
         } ELSE IF ha < 32000 OR dyn > 0.015 {
             IF RCS { RCS OFF. }
+        }
+        // Write on transitions only. Reassert full travel on SAT entry.
+        LOCAL wantedMode IS "ENTRY".
+        LOCAL elevPct IS 100.
+        LOCAL flapPct IS 100.
+        IF pitchSat { SET wantedMode TO "SAT". }
+        ELSE IF taem {
+            SET wantedMode TO "TAEM".
+            SET elevPct TO 60.
+            SET flapPct TO 75.
+        }
+        IF wantedMode <> authMode {
+            SET authMode TO wantedMode.
+            SET authOK TO TRUE.
+            IF savedElev:LENGTH = 0 { SET authOK TO FALSE. }
+            ELSE IF NOT ovSetAuthority(hw[3], elevPct) { SET authOK TO FALSE. }
+            IF savedFlap:LENGTH = 0 { SET authOK TO FALSE. }
+            ELSE IF NOT ovSetAuthority(hw[4], flapPct) { SET authOK TO FALSE. }
         }
         IF trUpdate AND ADDONS:TR:AVAILABLE {
             ADDONS:TR:SETTARGET(aimGeo).
@@ -195,27 +243,52 @@ LOCAL FUNCTION ovFly {
         }
         // TR impact is a range proxy, not a prediction of the next bank.
         // Project onto the same runway frame as the aircraft, low-pass at 2 Hz.
-        IF NOT taem AND nowUT - trClock >= 0.5 {
-            LOCAL interval IS ovClip(nowUT - trClock, 0.1, 2).
+        IF nowUT - trClock >= 0.5 {
+            LOCAL interval IS nowUT - trClock.
             SET trClock TO nowUT.
             LOCAL validFix IS FALSE.
+            LOCAL resetTR IS FALSE.
+            SET trWarning TO FALSE.
             IF ADDONS:TR:AVAILABLE {
-                IF ADDONS:TR:HASIMPACT {
-                    LOCAL ip IS ovFrame(threshold, az, ADDONS:TR:IMPACTPOS).
-                    IF pred {
-                        SET dx TO ovFilter(dx, ip[0] + ovGate, interval, 2).
-                        SET dy TO ovFilter(dy, ip[1], interval, 2).
-                    } ELSE {
-                        SET dx TO ip[0] + ovGate.
-                        SET dy TO ip[1].
+                // kOS 1.6.0.1 exposes Boolean SetSuffix fields on TR 2.2+.
+                // Leave custom mixed profiles and later pilot choices alone.
+                IF ADDONS:TR:ISVERTWOTWO {
+                    SET trWarning TO ADDONS:TR:RETROGRADE.
+                    IF NOT trChecked AND NOT taem {
+                        SET trChecked TO TRUE.
+                        IF trWarning {
+                            SET ADDONS:TR:PROGRADE TO TRUE.
+                            SET resetTR TO TRUE.
+                            SET trWarning TO ADDONS:TR:RETROGRADE OR NOT ADDONS:TR:PROGRADE.
+                        }
                     }
-                    SET validFix TO TRUE.
+                } ELSE { SET trWarning TO TRUE. }
+                IF NOT taem AND NOT trWarning AND NOT resetTR AND ADDONS:TR:HASIMPACT {
+                    LOCAL ip IS ovFrame(threshold, az, ADDONS:TR:IMPACTPOS).
+                    LOCAL rawX IS ip[0] + ovGate.
+                    IF pred AND interval <= 2 {
+                        LOCAL deltaX IS rawX - lastRawX.
+                        IF ABS(deltaX) <= ovDxJump * interval {
+                            SET dxDot TO ovDxRate(dxDot, deltaX, interval).
+                            SET dx TO ovFilter(dx, rawX, interval, 2).
+                            SET dy TO ovFilter(dy, ip[1], interval, 2).
+                            SET validFix TO TRUE.
+                        }
+                    } ELSE {
+                        SET dxDot TO 0.
+                        SET dx TO rawX.
+                        SET dy TO ip[1].
+                        SET validFix TO TRUE.
+                    }
+                    SET lastRawX TO rawX.
                 }
             }
             SET pred TO validFix.
+            IF NOT pred { SET dxDot TO 0. }
         }
 
         LOCAL bankGoal IS 0.
+        LOCAL bankCap IS ovBankMax.
         LOCAL alphaGoal IS ovSchedule(sp).
         LOCAL pitchGoal IS theta.
         LOCAL hdGoal IS hd.
@@ -230,12 +303,13 @@ LOCAL FUNCTION ovFly {
                 SET bankGoal TO ovClip(miss * 0.75, -25, 25).
                 IF pred {
                     LOCAL band IS ovClip(0.045 * dist, 1800, 32000).
-                    LOCAL magnitude IS ovClip(18 + 52 * dx / MAX(26000, dist*0.20), 0, ovBankMax).
+                    LOCAL magnitude IS ovRangeBank(dx, dxDot, dist).
                     // Right-positive impact error calls for a left turn
                     // on an aligned arrival. Reverse the sense if outbound.
                     LOCAL sideErr IS dy.
                     IF COS(course-az) < 0 { SET sideErr TO -dy. }
-                    IF ABS(sideErr) > band AND nowUT - lastFlip > 9 {
+                    IF NOT pitchSat AND ABS(sideErr) > band AND nowUT - lastFlip > 9
+                        AND bankCmd * bankSense >= 0 {
                         LOCAL wanted IS 1.
                         IF sideErr > 0 { SET wanted TO -1. }
                         IF wanted <> bankSense {
@@ -250,8 +324,13 @@ LOCAL FUNCTION ovFly {
                     IF ABS(miss) > 65 { SET bankGoal TO ovClip(miss, -52, 52). }
                     SET alphaGoal TO ovClip(alphaGoal + ovClip(dx/50000, -1, 1), 9, 40).
                 }
+                LOCAL entryBank IS ovEntryBank(bankGoal, bankSense, pred, dx,
+                    SHIP:VERTICALSPEED, ha, dyn, gamma, pitchSat).
+                SET bankGoal TO entryBank[0].
+                SET bankCap TO entryBank[1].
                 IF sp > 1500 AND (dyn > 0.32 OR gamma < -13) {
                     SET alphaGoal TO MAX(38, alphaGoal).
+                    SET bankCap TO 22.
                     SET bankGoal TO ovClip(bankGoal, -22, 22).
                     SET alert TO "ENTRY LOAD - LIFT UP".
                 }
@@ -358,7 +437,10 @@ LOCAL FUNCTION ovFly {
         }
 
         // Limit commands in simulation seconds, independent of terminal rate.
-        SET bankCmd TO ovSlew(bankCmd, bankGoal, ovRollRate, dt).
+        // Remove unsafe targets immediately. ovLimitAtt still rate-limits
+        // the physical roll request while returning from an inverted bank.
+        IF pitchSat { SET bankCap TO MIN(25, bankCap). }
+        SET bankCmd TO ovClip(ovSlew(bankCmd, bankGoal, ovRollRate, dt), -bankCap, bankCap).
         SET alphaCmd TO ovSlew(alphaCmd, alphaGoal, ovAlphaRate, dt).
         LOCAL pitchRate IS ovPitchRate.
         IF rollout { SET pitchRate TO 1.7. }
@@ -380,7 +462,8 @@ LOCAL FUNCTION ovFly {
             IF bayState = "OPEN" AND NOT taem { SET alert TO "WARNING - PAYLOAD BAY OPEN". }
             ovHud(phaseName,rw,modeName,ha,ag,ma,sp,vsFilt,dyn,aa,ovBank(SHIP:FACING),
                 hd,course,dist,xt,gsErr,pred,dx,dy,sbModes[sbIndex],sbState,
-                chuteState,bayState,alert,alphaCmd,bankCmd,pitchCmd,blend).
+                chuteState,bayState,alert,alphaCmd,bankCmd,pitchCmd,blend,
+                dxDot,pitchSat,trWarning,authOK).
         }
         WAIT 0.
     }
@@ -395,6 +478,8 @@ LOCAL FUNCTION ovFly {
     SET mgr:MAXSTOPPINGTIME TO oldGains[3].
     SET mgr:ROLLCONTROLANGLERANGE TO oldGains[4].
     mgr:RESETPIDS().
+    LOCAL restoredElev IS ovRestoreAuthority(hw[3], savedElev).
+    LOCAL restoredFlap IS ovRestoreAuthority(hw[4], savedFlap).
     IF stopped {
         BRAKES ON.
         LOCAL stoppedAt IS ovFrame(threshold,az,SHIP:GEOPOSITION).
@@ -406,6 +491,7 @@ LOCAL FUNCTION ovFly {
         PRINT "OV-100 DISENGAGED - PILOT CONTROL".
         PRINT "CHECK THROTTLE, GEAR, BRAKES AND SB.".
     }
+    IF NOT restoredElev OR NOT restoredFlap { PRINT "CHECK PITCH AUTHORITY RESTORE". }
 }
 
 ovFly(rwyChoice).

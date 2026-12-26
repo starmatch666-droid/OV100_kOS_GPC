@@ -19,7 +19,19 @@ GLOBAL ovMaxPitch IS 11.5.
 GLOBAL ovRollRate IS 11.
 GLOBAL ovAlphaRate IS 2.8.
 GLOBAL ovPitchRate IS 4.5.
-GLOBAL ovBankMax IS 65.
+GLOBAL ovBankMax IS 88.
+GLOBAL ovBankInvMax IS 108.
+GLOBAL ovDxTau IS 2.5.     // Seconds, raw TR station derivative at 2 Hz.
+GLOBAL ovDxRateMax IS 400. // m/s before filtering.
+GLOBAL ovDxJump IS 2500.   // m/s, reject a discontinuous impact solution.
+GLOBAL ovDxDead IS 80.
+GLOBAL ovDxGain IS 0.06.   // Degrees per m/s above deadband.
+GLOBAL ovDxBoost IS 14.    // Magnitude only, never changes turn sense.
+// First flight at 1x: D is relative to the gate 18 km before the threshold.
+// Compare DXD, commanded/actual bank, AoA and Q through 50-40 km. Check
+// skin and core temperature separately. Do not tune range during pitch SAT.
+// If DXD chatters, raise ovDxTau first. For sustained creep with bank
+// headroom and good AoA tracking, try a small increase in ovDxGain.
 GLOBAL ovWheelGain IS 0.035.
 GLOBAL ovPitchTs IS 2.6.
 GLOBAL ovYawTs IS 3.0.

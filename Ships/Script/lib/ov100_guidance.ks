@@ -18,6 +18,43 @@ GLOBAL FUNCTION ovSchedule {
     RETURN ovMix(10, 14, (spd - 250)/170).
 }
 
+// Differentiate consecutive raw fixes, not a smoothing transient in dx.
+// The caller rejects jumps and invalidates history on loss or frame changes.
+GLOBAL FUNCTION ovDxRate {
+    PARAMETER prior, deltaX, elapsed.
+    IF elapsed <= 0 OR elapsed > 2 { RETURN 0. }
+    LOCAL rawRate IS ovClip(deltaX / elapsed, -ovDxRateMax, ovDxRateMax).
+    RETURN ovFilter(prior, rawRate, elapsed, ovDxTau).
+}
+
+GLOBAL FUNCTION ovRangeBank {
+    PARAMETER dx, dxDot, dist.
+    LOCAL baseBank IS MAX(0, 18 + 52 * dx / MAX(26000, dist*0.20)).
+    LOCAL boost IS ovClip((dxDot - ovDxDead) * ovDxGain, 0, ovDxBoost).
+    RETURN MIN(ovBankMax, baseBank + boost).
+}
+
+// [signed goal, absolute command limit]. A climbing skip needs no TR fix.
+// Fade out lift-down before the hard gates. Rising Q or a steepening
+// descent progressively restores lift, even with a large range error.
+GLOBAL FUNCTION ovEntryBank {
+    PARAMETER goal, sense, pred, dx, vv, ha, dyn, gamma, pitchSat.
+    IF pitchSat { RETURN LIST(ovClip(goal,-25,25), 25). }
+    LOCAL severe IS pred AND dx > 45000.
+    LOCAL skipping IS vv > 5 AND ha > 42000.
+    LOCAL cap IS ovBankMax.
+    IF (severe OR skipping) AND dyn < 0.24 AND gamma > -9 AND ha > 38000 {
+        LOCAL strength IS 0.
+        IF severe { SET strength TO ovSmooth((dx-45000)/20000). }
+        IF skipping { SET strength TO MAX(strength, ovSmooth((vv-5)/30)). }
+        SET cap TO ovMix(ovBankMax, ovBankInvMax, strength * ovSmooth((ha-38000)/4000)).
+        SET goal TO sense * cap.
+    }
+    LOCAL margin IS MIN(ovSmooth((0.24-dyn)/0.08), ovSmooth((gamma+9)/4)).
+    SET cap TO ovMix(28, cap, margin).
+    RETURN LIST(ovClip(goal, -cap, cap), cap).
+}
+
 // The first range is flown on a constant vertical acceleration roundout.
 // Integrate a linear change of slope from 3 to 14 degrees above it.
 // Returns [height above wheel contact plane, positive descent angle].
